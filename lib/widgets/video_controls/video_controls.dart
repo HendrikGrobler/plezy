@@ -19,6 +19,7 @@ import 'package:rate_limiter/rate_limiter.dart';
 import 'package:flutter/services.dart'
     show LogicalKeyboardKey, PhysicalKeyboardKey, KeyEvent, KeyDownEvent, KeyUpEvent, KeyRepeatEvent, HardwareKeyboard;
 import '../../services/fullscreen_state_manager.dart';
+import '../../services/famvid_filter_service.dart';
 import '../../services/macos_window_service.dart';
 import '../../services/pip_service.dart';
 import '../../services/playback_initialization_types.dart';
@@ -644,6 +645,9 @@ class PlexVideoControls extends StatefulWidget {
   /// Optional shader service for MPV shader control
   final ShaderService? shaderService;
 
+  /// Optional VeilMode controller for live per-video filter overrides
+  final FamvidFilterController? famvidFilter;
+
   /// Called when shader preset changes
   final VoidCallback? onShaderChanged;
 
@@ -748,6 +752,7 @@ class PlexVideoControls extends StatefulWidget {
     this.playbackPromptOpen = false,
     required this.chromeController,
     this.shaderService,
+    this.famvidFilter,
     this.onShaderChanged,
     this.thumbnailDataBuilder,
     this.isLive = false,

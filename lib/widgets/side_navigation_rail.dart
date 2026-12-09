@@ -32,6 +32,7 @@ import '../providers/multi_server_provider.dart';
 import '../services/fullscreen_state_manager.dart';
 import '../theme/mono_tokens.dart';
 import '../widgets/backend_badge.dart';
+import '../widgets/veilmode_badge.dart';
 import '../i18n/strings.g.dart';
 
 enum _LibraryNavSection { visible, hidden }
@@ -1110,6 +1111,10 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
                                 curve: expandCurve,
                                 child: _buildFullscreenItem(isCollapsed: isCollapsed),
                               ),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: VeilModeBadge(maxWidth: effectiveCollapsedWidth),
+                            ),
                           ],
                         ),
                       ),

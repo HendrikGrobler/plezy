@@ -78,6 +78,8 @@ import '../services/subtitle_preference.dart';
 import '../services/track_manager.dart';
 import '../services/track_selection_service.dart';
 import '../services/ambient_lighting_service.dart';
+import '../models/famvid_filter_rules.dart';
+import '../services/famvid_filter_service.dart';
 import '../services/video_filter_manager.dart';
 import '../services/video_volume_controller.dart';
 import '../services/pip_service.dart';
@@ -1028,6 +1030,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
   bool _pipInitialized = false;
   ShaderService? _shaderService;
   AmbientLightingService? _ambientLightingService;
+  FamvidFilterController? _famvidFilter;
 
   /// Releases the Windows fullscreen-change binding (see [_onFullscreenChanged]).
   VoidCallback? _releaseFullscreenListener;
@@ -2142,6 +2145,16 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
         await currentPlayer.setAudioNormalization(true);
       }
 
+      if (Platform.isAndroid &&
+          currentPlayer.playerType == 'exoplayer' &&
+          settingsService.read(SettingsService.famvidFilterEnabled)) {
+        await currentPlayer.setAudioFilterConfig(
+          enabled: true,
+          centerChannelOnly: settingsService.read(SettingsService.famvidCenterChannelOnly),
+          subtitleMaskMode: settingsService.read(SettingsService.famvidSubtitleMaskMode),
+        );
+      }
+
       // After the passthrough apply: the stereo limit wins on both backends
       // (mpv clears audio-spdif, ExoPlayer force-decodes encoded audio). The
       // 5.1 limit only shapes decoded PCM and leaves passthrough alone.
@@ -2512,6 +2525,8 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
     if (_pipInitialized) unawaited(PipService.setAutoPipReady(ready: false));
     _clearAutoPipEnteringCallback();
     _videoFilterManager?.dispose();
+    _famvidFilter?.dispose();
+    _famvidFilter = null;
     _pipInitialized = false;
     _videoFilterManager = null;
 

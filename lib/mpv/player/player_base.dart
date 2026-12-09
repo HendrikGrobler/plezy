@@ -45,6 +45,16 @@ abstract class PlayerBase with PlayerStreamControllersMixin implements Player {
   @override
   Future<void> setNext(Media? media) async {}
 
+  @override
+  Future<void> setAudioFilterConfig({
+    required bool enabled,
+    bool centerChannelOnly = false,
+    String subtitleMaskMode = 'fixed',
+  }) async {}
+
+  @override
+  Future<void> setMuteWindows(List<AudioMuteWindow> windows) async {}
+
   late final PlayerStreams _streams;
 
   @override

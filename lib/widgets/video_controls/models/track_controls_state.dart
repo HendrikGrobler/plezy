@@ -5,6 +5,7 @@ import '../../../media/media_version.dart';
 import '../../../media/media_source_info.dart';
 import '../../../models/transcode_quality_preset.dart';
 import '../../../mpv/mpv.dart';
+import '../../../services/famvid_filter_service.dart';
 import '../../../services/playback_initialization_types.dart';
 import '../../../services/playback_subtitle_resolver.dart';
 import '../../../services/shader_service.dart';
@@ -61,6 +62,7 @@ class TrackControlsState {
   final VoidCallback? onStartAutoHide;
   final String? serverId;
   final ShaderService? shaderService;
+  final FamvidFilterController? famvidFilter;
   final VoidCallback? onShaderChanged;
   final bool isAmbientLightingEnabled;
   final VoidCallback? onToggleAmbientLighting;
@@ -126,6 +128,7 @@ class TrackControlsState {
     this.serverId,
     this.metadata,
     this.shaderService,
+    this.famvidFilter,
     this.onShaderChanged,
     this.isAmbientLightingEnabled = false,
     this.onToggleAmbientLighting,

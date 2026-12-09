@@ -5,7 +5,7 @@ import '../../../models/audio_channel_limit.dart';
 import '../../../services/device_performance.dart';
 import '../../../services/settings_service.dart';
 import '../../models.dart';
-import '../player_base.dart';
+import '../player.dart';
 
 /// Android implementation using ExoPlayer with ASS subtitle support via libass-android.
 class PlayerAndroid extends PlayerBase {
@@ -20,6 +20,10 @@ class PlayerAndroid extends PlayerBase {
   bool _downmixEnabled = false;
   int _downmixCenterBoostDb = 0;
   bool _downmixNormalize = true;
+  bool _audioFilterEnabled = false;
+  bool _audioFilterCenterOnly = false;
+  String _audioFilterSubtitleMaskMode = 'fixed';
+  List<AudioMuteWindow> _muteWindows = const [];
 
   /// Server-reported frame rate for the next item, or null when unknown.
   ///
@@ -147,6 +151,16 @@ class PlayerAndroid extends PlayerBase {
         'centerBoostDb': _downmixCenterBoostDb,
         'normalize': _downmixNormalize,
       });
+      await invoke('setAudioFilterConfig', {
+        'enabled': _audioFilterEnabled,
+        'centerChannelOnly': _audioFilterCenterOnly,
+        'subtitleMaskMode': _audioFilterSubtitleMaskMode,
+      });
+      if (_muteWindows.isNotEmpty) {
+        await invoke('setMuteWindows', {
+          'windows': _serializeMuteWindows(_muteWindows),
+        });
+      }
       if (disposed) throw StateError('Player was disposed during initialization');
 
       initialized = true;
@@ -370,6 +384,55 @@ class PlayerAndroid extends PlayerBase {
     // Keep mpv's normalization `af` flowing through setMpvProperty so the
     // plugin's pendingMpvProperties replay normalizes if exo falls back to mpv.
     await super.setAudioNormalization(enabled);
+  }
+
+  @override
+  Future<void> setAudioFilterConfig({
+    required bool enabled,
+    bool centerChannelOnly = false,
+    String subtitleMaskMode = 'fixed',
+  }) async {
+    if (disposed) return;
+    _audioFilterEnabled = enabled;
+    _audioFilterCenterOnly = centerChannelOnly;
+    _audioFilterSubtitleMaskMode = subtitleMaskMode;
+    if (!enabled) _muteWindows = const [];
+    await _applyWhenInitialized(
+      () => invoke('setAudioFilterConfig', {
+        'enabled': enabled,
+        'centerChannelOnly': centerChannelOnly,
+        'subtitleMaskMode': subtitleMaskMode,
+      }),
+      () =>
+          _audioFilterEnabled == enabled &&
+          _audioFilterCenterOnly == centerChannelOnly &&
+          _audioFilterSubtitleMaskMode == subtitleMaskMode,
+    );
+  }
+
+  @override
+  Future<void> setMuteWindows(List<AudioMuteWindow> windows) async {
+    if (disposed) return;
+    _muteWindows = windows;
+    final payload = _serializeMuteWindows(windows);
+    await _applyWhenInitialized(
+      () => invoke('setMuteWindows', {'windows': payload}),
+      () => identical(_muteWindows, windows),
+    );
+  }
+
+  static List<Map<String, Object?>> _serializeMuteWindows(List<AudioMuteWindow> windows) {
+    return windows
+        .map(
+          (w) => {
+            'startMs': w.startMs,
+            'endMs': w.endMs,
+            if (w.cueStartMs != null) 'cueStartMs': w.cueStartMs,
+            if (w.cueEndMs != null) 'cueEndMs': w.cueEndMs,
+            if (w.words.isNotEmpty) 'words': w.words,
+          },
+        )
+        .toList(growable: false);
   }
 
   @override

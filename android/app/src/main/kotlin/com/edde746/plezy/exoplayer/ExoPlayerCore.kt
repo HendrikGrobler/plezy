@@ -258,6 +258,15 @@ class ExoPlayerCore(private val activity: Activity) :
   private var audioDownmixEnabled: Boolean = false
   private var audioDownmixCenterBoostDb: Int = 0
   private var audioDownmixNormalize: Boolean = true
+
+  // FamVidTV word-level audio mute filter: runs as MuteWindowAudioProcessor
+  // in the decoded-PCM pipeline ahead of downmix, so encoded audio is
+  // force-decoded and tunneling is disabled while enabled.
+  private var audioFilterEnabled: Boolean = false
+  private var audioFilterCenterOnly: Boolean = false
+  private var subtitleMaskMode: SubtitleCensor.MaskMode = SubtitleCensor.MaskMode.FIXED
+  private var pendingMuteWindows: List<MuteWindowAudioProcessor.MuteWindow> = emptyList()
+  private var subtitleCensorRules: List<SubtitleCensor.Rule> = emptyList()
   private val audioNormalization = AudioNormalizationEffect(::emitLog)
   private var pendingAudioRendererBounce: Boolean = false
   private val audioBounceTimeout = Runnable { completeAudioRendererBounce("audio renderer bounce timeout") }
@@ -712,6 +721,10 @@ class ExoPlayerCore(private val activity: Activity) :
         }
       }
       this.renderersFactory = renderersFactory
+      renderersFactory.muteWindowProcessor.setFilterConfig(audioFilterEnabled, audioFilterCenterOnly)
+      if (pendingMuteWindows.isNotEmpty()) {
+        renderersFactory.muteWindowProcessor.setMuteWindows(pendingMuteWindows)
+      }
       updateAudioDecoderPolicy("initialize")
 
       // Prefer Cronet for HTTP/2 multiplexing; fall back when a device's provider crashes during init.
@@ -1117,7 +1130,13 @@ class ExoPlayerCore(private val activity: Activity) :
   }
 
   private fun renderSubtitleCues(cues: List<Cue>) {
-    val textCues = cues.filter { it.bitmap == null }
+    val rawTextCues = cues.filter { it.bitmap == null }
+    val posMs = exoPlayer?.currentPosition ?: -1L
+    val textCues = if (audioFilterEnabled && subtitleCensorRules.isNotEmpty() && posMs >= 0L) {
+      SubtitleCensor.censorCues(rawTextCues, posMs, subtitleCensorRules, subtitleMaskMode)
+    } else {
+      rawTextCues
+    }
     val bitmapCues = cues.filter { it.bitmap != null }
     updateBitmapSubtitlePlaneAspect(bitmapCues)
     val outgoing = SubtitleCueLayout.layout(textCues, subtitlePositionPercent, subtitleFontSize)
@@ -2293,6 +2312,9 @@ class ExoPlayerCore(private val activity: Activity) :
     // bypass it, so encoded audio is force-decoded while downmix is on
     // (overrides the passthrough preference — Android TV defaults it on).
     if (audioDownmixEnabled && isEncodedAudioMimeType(mimeType)) return true
+    // FamVidTV audio muting runs in the decoded-PCM processor chain; bitstream
+    // passthrough would bypass it.
+    if (audioFilterEnabled && isEncodedAudioMimeType(mimeType)) return true
     if (shouldBlockDirectOutputForPassthrough(mimeType, audioPassthroughEnabled)) return true
     if (directAudioOutputBlockedAfterFailure.contains(mimeType)) {
       if (loggedDirectAudioRecoveryBlocks.add("$mimeType|$reason")) {
@@ -2697,7 +2719,8 @@ class ExoPlayerCore(private val activity: Activity) :
       !tunnelingDisabledForCodec &&
       !tunnelingDisabledForAssSubtitles &&
       !audioDelayActive &&
-      !audioNormalizationEnabled
+      !audioNormalizationEnabled &&
+      !audioFilterEnabled
   }
 
   private fun updateCurrentTunnelingState(reason: String, shouldTunnel: Boolean): Boolean {
@@ -3573,9 +3596,10 @@ class ExoPlayerCore(private val activity: Activity) :
     val tunnelingWillFlip = calculateTunnelingEnabled() != currentTunneledPlayback
     val outputEncoding = lastAudioTrackConfig?.encoding
     val selectedMime = selectedAudioFormat()?.sampleMimeType
-    // While downmix holds the output on decoded PCM the verdict cannot flip.
+    // While downmix or audio filter holds the output on decoded PCM the verdict cannot flip.
     val needsBounce = !tunnelingWillFlip &&
       !audioDownmixEnabled &&
+      !audioFilterEnabled &&
       outputEncoding != null &&
       selectedMime != null &&
       isEncodedAudioMimeType(selectedMime) &&
@@ -3596,8 +3620,9 @@ class ExoPlayerCore(private val activity: Activity) :
     if (exoPlayer == null) return
     val outputEncoding = lastAudioTrackConfig?.encoding
     val selectedMime = selectedAudioFormat()?.sampleMimeType
-    // While downmix holds the output on decoded PCM the verdict cannot flip.
+    // While downmix or audio filter holds the output on decoded PCM the verdict cannot flip.
     val needsBounce = !audioDownmixEnabled &&
+      !audioFilterEnabled &&
       outputEncoding != null &&
       selectedMime != null &&
       isPassthroughAudioMimeType(selectedMime) &&
@@ -3632,6 +3657,52 @@ class ExoPlayerCore(private val activity: Activity) :
     // bounce the renderer to re-evaluate. Coefficient-only changes are picked
     // up live by queueInput without a bounce.
     startAudioRendererBounce("audio-downmix")
+  }
+
+  fun setAudioFilterConfig(
+    enabled: Boolean,
+    centerChannelOnly: Boolean,
+    maskMode: SubtitleCensor.MaskMode = SubtitleCensor.MaskMode.FIXED
+  ) {
+    val enabledChanged = audioFilterEnabled != enabled
+    if (!enabledChanged && audioFilterCenterOnly == centerChannelOnly && subtitleMaskMode == maskMode) return
+    audioFilterEnabled = enabled
+    audioFilterCenterOnly = centerChannelOnly
+    subtitleMaskMode = maskMode
+    if (!enabled) {
+      pendingMuteWindows = emptyList()
+      subtitleCensorRules = emptyList()
+    }
+    renderersFactory?.muteWindowProcessor?.setFilterConfig(enabled, centerChannelOnly)
+    if (lastSubtitleCues.isNotEmpty()) renderSubtitleCues(lastSubtitleCues)
+    emitLog(
+      "info",
+      "audio-filter",
+      if (enabled) "Audio filter enabled (centerChannelOnly=$centerChannelOnly, subtitleMaskMode=$maskMode)" else "Audio filter disabled"
+    )
+    if (exoPlayer == null || !enabledChanged) return
+    if (lastAudioTrackConfig == null) {
+      updateTunnelingState("audio-filter")
+      return
+    }
+    // Processor active/inactive state and direct-output verdict are latched at
+    // configure time — bounce the audio renderer to re-evaluate the PCM chain.
+    startAudioRendererBounce("audio-filter")
+  }
+
+  /**
+   * Hot-updates the active mute schedule in [MuteWindowAudioProcessor] with zero
+   * audio interruption. Safe to call repeatedly as SSE word timestamps stream in.
+   */
+  fun setMuteWindows(
+    windows: List<MuteWindowAudioProcessor.MuteWindow>,
+    censorRules: List<SubtitleCensor.Rule> = emptyList()
+  ) {
+    pendingMuteWindows = windows
+    subtitleCensorRules = censorRules
+    renderersFactory?.muteWindowProcessor?.setMuteWindows(windows)
+    if (lastSubtitleCues.isNotEmpty()) renderSubtitleCues(lastSubtitleCues)
+    emitLog("debug", "audio-filter", "Updated mute windows: count=${windows.size}, subRules=${censorRules.size}")
   }
 
   private fun applyDownmixMatrices() {
@@ -4308,6 +4379,7 @@ class ExoPlayerCore(private val activity: Activity) :
     if (DeviceQuirks.hasUnreliableTunneledPlayback(contentFrameRate)) return "Off (unreliable on this device)"
     if (player.playbackParameters.speed != 1f) return "Off (speed ≠ 1×)"
     if (audioNormalizationEnabled) return "Off (loudness normalization)"
+    if (audioFilterEnabled) return "Off (audio filter)"
     if (tunnelingDisabledForAudioRecovery) return "Off (audio recovery)"
     if (tunnelingDisabledForDecodedPcm) return "Off (decoded PCM)"
     if (tunnelingDisabledForVideoCodec) return "Off (video codec unsupported)"

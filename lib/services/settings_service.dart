@@ -863,7 +863,7 @@ class SettingsService extends BaseSharedPreferencesService {
   /// default, and honoring those picks would leave the devices that most
   /// need the new backend on the old one. Dropping it ([onInit]) puts every
   /// install on mpv; choosing ExoPlayer again writes this key and sticks.
-  static const useExoPlayer = BoolPref('android_use_exoplayer');
+  static const useExoPlayer = BoolPref('android_use_exoplayer', defaultValue: true);
   static const startupSection = EnumPref<NavigationTabId>(
     'startup_section',
     values: NavigationTabId.values,
@@ -900,6 +900,16 @@ class SettingsService extends BaseSharedPreferencesService {
   static const ambientLighting = BoolPref('ambient_lighting');
   static const audioPassthrough = _AudioPassthroughPref();
   static const audioNormalization = BoolPref('audio_normalization');
+
+  /// FamVidTV context-aware word-level audio profanity filter (Android ExoPlayer).
+  static const famvidFilterEnabled = BoolPref('famvid_filter_enabled');
+  static const famvidSidecarUrl = StringPref('famvid_sidecar_url');
+  static const famvidFilterProfile = StringPref('famvid_filter_profile', defaultValue: 'family_default');
+  static const famvidFilterRulesJson = StringPref('famvid_filter_rules_json');
+  static const famvidMutePadMs = IntPref('famvid_mute_pad_ms', defaultValue: 200);
+  static const famvidCenterChannelOnly = BoolPref('famvid_center_channel_only', defaultValue: false);
+  static const famvidSubtitleMaskMode = StringPref('famvid_subtitle_mask_mode', defaultValue: 'fixed');
+  static const famvidPreferExternalSrt = BoolPref('famvid_prefer_external_srt', defaultValue: true);
 
   /// Replaced the `audio_downmix` stereo toggle: on → [AudioChannelLimit.stereo].
   static const audioChannelLimit = LegacyBoolEnumPref<AudioChannelLimit>(
@@ -1555,6 +1565,14 @@ class SettingsService extends BaseSharedPreferencesService {
     ambientLighting,
     audioPassthrough,
     audioNormalization,
+    famvidFilterEnabled,
+    famvidSidecarUrl,
+    famvidFilterProfile,
+    famvidFilterRulesJson,
+    famvidMutePadMs,
+    famvidCenterChannelOnly,
+    famvidSubtitleMaskMode,
+    famvidPreferExternalSrt,
     audioChannelLimit,
     audioDownmixNormalize,
     appLocale,

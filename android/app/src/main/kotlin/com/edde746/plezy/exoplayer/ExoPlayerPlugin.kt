@@ -270,6 +270,8 @@ class ExoPlayerPlugin :
       "setAudioNormalization" -> handleSetAudioNormalization(call, result)
       "setAudioPassthrough" -> handleSetAudioPassthrough(call, result)
       "setAudioDownmix" -> handleSetAudioDownmix(call, result)
+      "setAudioFilterConfig" -> handleSetAudioFilterConfig(call, result)
+      "setMuteWindows" -> handleSetMuteWindows(call, result)
       "observeProperty" -> handleObserveProperty(call, result)
       "setMpvProperty" -> handleSetMpvProperty(call, result)
       "setLogLevel" -> {
@@ -1197,6 +1199,54 @@ class ExoPlayerPlugin :
     }
     activity?.runOnUiThread {
       playerCore?.setAudioDownmix(enabled, centerBoostDb, normalize)
+      result.success(true)
+    } ?: result.error("NO_ACTIVITY", "Activity not available", null)
+  }
+
+  private fun handleSetAudioFilterConfig(call: MethodCall, result: MethodChannel.Result) {
+    val enabled = call.argument<Boolean>("enabled")
+    if (enabled == null) {
+      result.error("INVALID_ARGS", "Missing 'enabled'", null)
+      return
+    }
+    val centerChannelOnly = call.argument<Boolean>("centerChannelOnly") ?: false
+    val subtitleMaskMode = SubtitleCensor.MaskMode.fromWire(call.argument<String>("subtitleMaskMode"))
+    if (usingMpvFallback) {
+      result.success(true)
+      return
+    }
+    activity?.runOnUiThread {
+      playerCore?.setAudioFilterConfig(enabled, centerChannelOnly, subtitleMaskMode)
+      result.success(true)
+    } ?: result.error("NO_ACTIVITY", "Activity not available", null)
+  }
+
+  private fun handleSetMuteWindows(call: MethodCall, result: MethodChannel.Result) {
+    if (usingMpvFallback) {
+      result.success(true)
+      return
+    }
+    @Suppress("UNCHECKED_CAST")
+    val rawWindows = call.argument<List<Map<String, Any?>>>("windows") ?: emptyList()
+    val windows = ArrayList<MuteWindowAudioProcessor.MuteWindow>(rawWindows.size)
+    val censorRules = ArrayList<SubtitleCensor.Rule>(rawWindows.size)
+    for (entry in rawWindows) {
+      val startMs = (entry["startMs"] as? Number)?.toLong() ?: continue
+      val endMs = (entry["endMs"] as? Number)?.toLong() ?: continue
+      if (endMs > startMs) {
+        windows.add(MuteWindowAudioProcessor.MuteWindow(startMs * 1_000L, endMs * 1_000L))
+      }
+      @Suppress("UNCHECKED_CAST")
+      val rawWords = entry["words"] as? List<*>
+      val words = rawWords?.mapNotNull { it as? String }?.filter { it.isNotBlank() } ?: emptyList()
+      if (words.isNotEmpty()) {
+        val cueStartMs = (entry["cueStartMs"] as? Number)?.toLong() ?: startMs
+        val cueEndMs = (entry["cueEndMs"] as? Number)?.toLong() ?: endMs
+        censorRules.add(SubtitleCensor.Rule(cueStartMs = cueStartMs, cueEndMs = cueEndMs, words = words))
+      }
+    }
+    activity?.runOnUiThread {
+      playerCore?.setMuteWindows(windows, censorRules)
       result.success(true)
     } ?: result.error("NO_ACTIVITY", "Activity not available", null)
   }

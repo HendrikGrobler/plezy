@@ -16,7 +16,10 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.decoder.DecoderInputBuffer
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.RendererConfiguration
 import androidx.media3.exoplayer.analytics.PlayerId
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.SampleStream
 import androidx.media3.exoplayer.audio.AudioOutput
 import androidx.media3.exoplayer.audio.AudioOutputProvider
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
@@ -61,6 +64,8 @@ class PlezyRenderersFactory(context: Context) : DefaultRenderersFactory(context)
       DownmixMatrices.identityCoefficients(channelCount)
     )
   }
+
+  val muteWindowProcessor = MuteWindowAudioProcessor()
 
   val channelMixProcessor = ChannelMixingAudioProcessor().apply {
     for (matrix in identityChannelMixingMatrices) putChannelMixingMatrix(matrix)
@@ -144,6 +149,9 @@ class PlezyRenderersFactory(context: Context) : DefaultRenderersFactory(context)
       eventListener,
       out
     )
+    for (i in firstAudioIndex until out.size) {
+      out[i] = AudioStreamOffsetTrackerRenderer(out[i], muteWindowProcessor)
+    }
     audioDiagnosticsLogger?.invoke(
       "info",
       "audio",
@@ -190,8 +198,9 @@ class PlezyRenderersFactory(context: Context) : DefaultRenderersFactory(context)
       .setEnableFloatOutput(enableFloatOutput)
       .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
       // Wraps in DefaultAudioProcessorChain, keeping stock silence-skip +
-      // Sonic; the downmix runs first and only in the decoded-PCM path.
-      .setAudioProcessors(arrayOf(channelMixProcessor))
+      // Sonic; muteWindowProcessor runs before downmix so 5.1 center-channel
+      // muting works even when stereo downmix is enabled.
+      .setAudioProcessors(arrayOf(muteWindowProcessor, channelMixProcessor))
       .setAudioOutputProvider(RawPositionOutputProvider(realProvider, rawPositionUs, audioDiagnosticsLogger))
       .build()
 
@@ -199,6 +208,7 @@ class PlezyRenderersFactory(context: Context) : DefaultRenderersFactory(context)
       defaultSink,
       rawPositionUs,
       audioDelayUs,
+      muteWindowProcessor,
       shouldBlockDirectAudioOutput,
       onAudioCapabilitiesChanged,
       audioDiagnosticsLogger
@@ -317,6 +327,7 @@ private class PositionFixAudioSink(
   sink: AudioSink,
   private val rawPositionUs: AtomicLong,
   private val audioDelayUs: AtomicLong,
+  private val muteWindowProcessor: MuteWindowAudioProcessor,
   private val shouldBlockDirectAudioOutput: ((Format) -> Boolean)?,
   private val onAudioCapabilitiesChanged: (() -> Unit)?,
   private val log: ((String, String, String) -> Unit)?
@@ -379,6 +390,7 @@ private class PositionFixAudioSink(
       val delayUs = audioDelayUs.get()
       recoveryDurationUs = if (delayUs == 0L) 0L else maxOf(200_000L, 2L * abs(delayUs))
     }
+    muteWindowProcessor.onSinkBuffer(presentationTimeUs)
     return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
   }
 
@@ -458,6 +470,7 @@ private class PositionFixAudioSink(
     refRawPositionUs = 0
     recoveryDurationUs = 0L
     rawPositionUs.set(Long.MIN_VALUE)
+    muteWindowProcessor.onSinkFlush()
     super.flush()
   }
 
@@ -469,6 +482,7 @@ private class PositionFixAudioSink(
     currentSpeed = 1.0f
     rawPositionUs.set(Long.MIN_VALUE)
     suppressedErrorCount = 0
+    muteWindowProcessor.onSinkFlush()
     super.reset()
   }
 
@@ -494,6 +508,53 @@ internal class SubtitleDelayRenderer(
 ) : Renderer by delegate {
   override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
     delegate.render(positionUs - delayUs.get(), elapsedRealtimeUs)
+  }
+}
+
+/**
+ * Captures Media3's internal `offsetUs` (e.g. `INITIAL_RENDERER_POSITION_OFFSET_US` = 1e12us)
+ * on stream attach/change and forwards it to [MuteWindowAudioProcessor] so audio sink
+ * presentation timestamps map cleanly back to 0-based media timestamps.
+ */
+@OptIn(UnstableApi::class)
+internal class AudioStreamOffsetTrackerRenderer(
+  private val delegate: Renderer,
+  private val muteWindowProcessor: MuteWindowAudioProcessor
+) : Renderer by delegate {
+  override fun enable(
+    configuration: RendererConfiguration,
+    formats: Array<Format>,
+    stream: SampleStream,
+    positionUs: Long,
+    joining: Boolean,
+    mayRenderStartOfStream: Boolean,
+    startPositionUs: Long,
+    offsetUs: Long,
+    mediaPeriodId: MediaSource.MediaPeriodId
+  ) {
+    muteWindowProcessor.setStreamOffsetUs(offsetUs)
+    delegate.enable(
+      configuration,
+      formats,
+      stream,
+      positionUs,
+      joining,
+      mayRenderStartOfStream,
+      startPositionUs,
+      offsetUs,
+      mediaPeriodId
+    )
+  }
+
+  override fun replaceStream(
+    formats: Array<Format>,
+    stream: SampleStream,
+    startPositionUs: Long,
+    offsetUs: Long,
+    mediaPeriodId: MediaSource.MediaPeriodId
+  ) {
+    muteWindowProcessor.setStreamOffsetUs(offsetUs)
+    delegate.replaceStream(formats, stream, startPositionUs, offsetUs, mediaPeriodId)
   }
 }
 

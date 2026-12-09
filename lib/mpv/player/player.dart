@@ -15,6 +15,15 @@ import 'video_decoder_hold.dart';
 export 'player_base.dart';
 export 'video_decoder_hold.dart';
 
+/// Mute window pushed to the native ExoPlayer audio & subtitle filter.
+typedef AudioMuteWindow = ({
+  int startMs,
+  int endMs,
+  int? cueStartMs,
+  int? cueEndMs,
+  List<String> words,
+});
+
 /// Abstract interface for the video player.
 ///
 /// This interface defines all playback control methods, state access,
@@ -245,6 +254,18 @@ abstract class Player {
   /// otherwise) and forces decoded non-tunneled PCM output while enabled so
   /// the effects can process the stream.
   Future<void> setAudioNormalization(bool enabled);
+
+  /// Enable or disable the VeilMode PCM word-level mute processor and subtitle censor (Android ExoPlayer).
+  Future<void> setAudioFilterConfig({
+    required bool enabled,
+    bool centerChannelOnly = false,
+    String subtitleMaskMode = 'fixed',
+  });
+
+  /// Atomically replaces the active mute intervals `[startMs, endMs]` (and optional
+  /// subtitle censor cue bounds/words) in the native ExoPlayer filter without
+  /// interrupting playback.
+  Future<void> setMuteWindows(List<AudioMuteWindow> windows);
 
   /// Cap how many channels decoded audio reaches the output with.
   ///

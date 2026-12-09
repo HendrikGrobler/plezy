@@ -61,6 +61,10 @@ enum _SettingsView {
   dvConversion,
   hdrToneMapping,
   audioChannelLimit,
+  veilMode,
+  veilModeLevel,
+  veilModePadding,
+  veilModeSubtitleMask,
 }
 
 class _SettingsMenuItem extends StatelessWidget {
@@ -647,7 +651,12 @@ class _VideoSettingsSheetState extends State<VideoSettingsSheet> {
 
   void _navigateBack() {
     setState(() {
-      _currentView = _SettingsView.menu;
+      _currentView = switch (_currentView) {
+        _SettingsView.veilModeLevel ||
+        _SettingsView.veilModePadding ||
+        _SettingsView.veilModeSubtitleMask => _SettingsView.veilMode,
+        _ => _SettingsView.menu,
+      };
     });
     // The HDR rows live on the menu only, so this is the moment a stale answer
     // becomes visible again.
@@ -677,6 +686,14 @@ class _VideoSettingsSheetState extends State<VideoSettingsSheet> {
         return t.videoSettings.hdrToneMapping;
       case _SettingsView.audioChannelLimit:
         return t.settings.audioChannelLimit;
+      case _SettingsView.veilMode:
+        return 'VeilMode (This Video)';
+      case _SettingsView.veilModeLevel:
+        return 'Filter Level (This Video)';
+      case _SettingsView.veilModePadding:
+        return 'Mute Padding (This Video)';
+      case _SettingsView.veilModeSubtitleMask:
+        return 'Subtitle Masking (This Video)';
     }
   }
 
@@ -702,6 +719,13 @@ class _VideoSettingsSheetState extends State<VideoSettingsSheet> {
         return Symbols.tonality_rounded;
       case _SettingsView.audioChannelLimit:
         return Symbols.speaker_group_rounded;
+      case _SettingsView.veilMode:
+      case _SettingsView.veilModeLevel:
+        return Symbols.shield_rounded;
+      case _SettingsView.veilModePadding:
+        return Symbols.timer_rounded;
+      case _SettingsView.veilModeSubtitleMask:
+        return Symbols.subtitles_rounded;
     }
   }
 
@@ -817,6 +841,15 @@ class _VideoSettingsSheetState extends State<VideoSettingsSheet> {
     return ListView(
       shrinkWrap: true,
       children: [
+        if (_state.famvidFilter != null)
+          _SettingsMenuItem(
+            icon: Symbols.shield_rounded,
+            title: 'VeilMode (This Video)',
+            valueText: _state.famvidFilter!.summaryLabel,
+            isHighlighted: _state.famvidFilter!.hasOverrides,
+            onTap: () => _navigateTo(_SettingsView.veilMode),
+          ),
+
         // Playback Speed - hidden for live TV and when user cannot control playback
         if (_state.canControl && !_state.isLive)
           StreamBuilder<double>(
@@ -1520,14 +1553,158 @@ class _VideoSettingsSheetState extends State<VideoSettingsSheet> {
     }
   }
 
+  Widget _buildVeilModeView() {
+    final ctrl = _state.famvidFilter;
+    if (ctrl == null) return const SizedBox.shrink();
+    final t = tokens(context);
+
+    return ListView(
+      shrinkWrap: true,
+      children: [
+        _SettingsMenuItem(
+          icon: Symbols.shield_rounded,
+          title: 'Filter Level',
+          valueText: ctrl.filterLevelLabel,
+          isHighlighted: ctrl.filterLevel != 'global',
+          onTap: () => _navigateTo(_SettingsView.veilModeLevel),
+        ),
+        _SettingsMenuItem(
+          icon: Symbols.timer_rounded,
+          title: 'Mute Padding',
+          valueText: '${ctrl.padMs} ms',
+          onTap: () => _navigateTo(_SettingsView.veilModePadding),
+        ),
+        FocusableListTile(
+          leading: AppIcon(
+            Symbols.surround_sound_rounded,
+            fill: 1,
+            color: ctrl.centerChannelOnly ? Colors.amber : t.textMuted,
+          ),
+          title: const Text('Mute Channels'),
+          trailing: Text(
+            ctrl.centerChannelOnly ? 'Center Only (5.1/7.1)' : 'All Channels',
+            style: TextStyle(color: ctrl.centerChannelOnly ? Colors.amber : t.textMuted, fontSize: 14),
+          ),
+          onTap: () {
+            unawaited(ctrl.applyVideoOverrides(centerChannelOnly: !ctrl.centerChannelOnly));
+            setState(() {});
+          },
+        ),
+        _SettingsMenuItem(
+          icon: Symbols.subtitles_rounded,
+          title: 'Subtitle Masking',
+          valueText: ctrl.subtitleMaskModeLabel,
+          onTap: () => _navigateTo(_SettingsView.veilModeSubtitleMask),
+        ),
+        if (ctrl.hasOverrides)
+          FocusableListTile(
+            leading: AppIcon(Symbols.restart_alt_rounded, fill: 1, color: t.textMuted),
+            title: const Text('Reset to Global Defaults'),
+            onTap: () {
+              unawaited(ctrl.resetOverrides());
+              setState(() {});
+            },
+          ),
+      ],
+    );
+  }
+
+  Widget _buildVeilModeLevelView() {
+    final ctrl = _state.famvidFilter;
+    if (ctrl == null) return const SizedBox.shrink();
+    final primary = Theme.of(context).colorScheme.primary;
+    const options = [
+      (id: 'global', title: 'Global Settings', subtitle: 'Use your configured categories and word overrides'),
+      (id: 'family_default', title: 'Family Default', subtitle: 'Moderate+ profanity, Strong sexual, Mild+ slurs'),
+      (id: 'strict_kids', title: 'Strict / Kids', subtitle: 'Mild+ across Blasphemy, Profanity, Sexual & Slurs'),
+      (id: 'strong_only', title: 'Strong Only', subtitle: 'Strong profanity, sexual slang & slurs only'),
+      (id: 'off', title: 'Off (This Video)', subtitle: 'Disable VeilMode muting & subtitle censoring for this item'),
+    ];
+
+    return ListView(
+      shrinkWrap: true,
+      children: [
+        for (final opt in options)
+          FocusableListTile(
+            title: Text(opt.title, style: TextStyle(color: ctrl.filterLevel == opt.id ? primary : null)),
+            subtitle: Text(opt.subtitle, style: TextStyle(color: tokens(context).textMuted, fontSize: 12)),
+            trailing: ctrl.filterLevel == opt.id ? AppIcon(Symbols.check_rounded, fill: 1, color: primary) : null,
+            onTap: () {
+              unawaited(ctrl.applyVideoOverrides(filterLevel: opt.id));
+              _navigateTo(_SettingsView.veilMode);
+            },
+          ),
+      ],
+    );
+  }
+
+  Widget _buildVeilModePaddingView() {
+    final ctrl = _state.famvidFilter;
+    if (ctrl == null) return const SizedBox.shrink();
+    final primary = Theme.of(context).colorScheme.primary;
+    const options = [0, 60, 100, 150, 200, 250, 300, 400];
+
+    return ListView(
+      shrinkWrap: true,
+      children: [
+        for (final ms in options)
+          FocusableListTile(
+            title: Text(
+              ms == 0 ? '0 ms (Exact)' : '$ms ms',
+              style: TextStyle(color: ctrl.padMs == ms ? primary : null),
+            ),
+            trailing: ctrl.padMs == ms ? AppIcon(Symbols.check_rounded, fill: 1, color: primary) : null,
+            onTap: () {
+              unawaited(ctrl.applyVideoOverrides(padMs: ms));
+              _navigateTo(_SettingsView.veilMode);
+            },
+          ),
+      ],
+    );
+  }
+
+  Widget _buildVeilModeSubtitleMaskView() {
+    final ctrl = _state.famvidFilter;
+    if (ctrl == null) return const SizedBox.shrink();
+    final primary = Theme.of(context).colorScheme.primary;
+    const options = [
+      (id: 'fixed', title: 'Constant (***)', subtitle: 'Hides word length to prevent mental autocomplete'),
+      (id: 'full', title: 'Full (****)', subtitle: 'Replaces every character with *'),
+      (id: 'partial', title: 'Partial (F***)', subtitle: 'Keeps the first letter and masks the rest'),
+      (id: 'none', title: 'Off', subtitle: 'Leaves subtitle text untouched (audio filtering only)'),
+    ];
+
+    return ListView(
+      shrinkWrap: true,
+      children: [
+        for (final opt in options)
+          FocusableListTile(
+            title: Text(opt.title, style: TextStyle(color: ctrl.subtitleMaskMode == opt.id ? primary : null)),
+            subtitle: Text(opt.subtitle, style: TextStyle(color: tokens(context).textMuted, fontSize: 12)),
+            trailing: ctrl.subtitleMaskMode == opt.id ? AppIcon(Symbols.check_rounded, fill: 1, color: primary) : null,
+            onTap: () {
+              unawaited(ctrl.applyVideoOverrides(subtitleMaskMode: opt.id));
+              _navigateTo(_SettingsView.veilMode);
+            },
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final sleepTimer = SleepTimerService();
     final isShaderActive = _state.shaderService != null && _state.shaderService!.currentPreset.isEnabled;
     final isZoomActive = (_zoomScale - 1.0).abs() > 0.0001;
+    final isVeilModeOverridden = _state.famvidFilter?.hasOverrides ?? false;
     final isIconActive =
         _currentView == _SettingsView.menu &&
-        (sleepTimer.isActive || _audioSyncOffset != 0 || _subtitleSyncOffset != 0 || isShaderActive || isZoomActive);
+        (sleepTimer.isActive ||
+            _audioSyncOffset != 0 ||
+            _subtitleSyncOffset != 0 ||
+            isShaderActive ||
+            isZoomActive ||
+            isVeilModeOverridden);
 
     return BaseVideoControlSheet(
       title: _getTitle(),
@@ -1535,6 +1712,7 @@ class _VideoSettingsSheetState extends State<VideoSettingsSheet> {
       iconColor: () {
         if (isIconActive) return Colors.amber;
         if (_currentView == _SettingsView.shader && isShaderActive) return Colors.amber;
+        if (_currentView == _SettingsView.veilMode && isVeilModeOverridden) return Colors.amber;
         return null;
       }(),
       onBack: _currentView != _SettingsView.menu ? _navigateBack : null,
@@ -1560,6 +1738,14 @@ class _VideoSettingsSheetState extends State<VideoSettingsSheet> {
             return _buildHdrToneMappingView();
           case _SettingsView.audioChannelLimit:
             return _buildAudioChannelLimitView();
+          case _SettingsView.veilMode:
+            return _buildVeilModeView();
+          case _SettingsView.veilModeLevel:
+            return _buildVeilModeLevelView();
+          case _SettingsView.veilModePadding:
+            return _buildVeilModePaddingView();
+          case _SettingsView.veilModeSubtitleMask:
+            return _buildVeilModeSubtitleMaskView();
         }
       }(),
     );

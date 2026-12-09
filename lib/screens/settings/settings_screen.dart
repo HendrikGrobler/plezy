@@ -55,6 +55,7 @@ import 'about_screen.dart';
 import 'add_connection_screen.dart';
 import 'account_preferences_screen.dart';
 import 'appearance_settings_screen.dart';
+import 'famvid_filter_settings_screen.dart';
 import 'general_settings_screen.dart';
 import 'keyboard_shortcuts_screen.dart';
 import 'logs_screen.dart';
@@ -64,7 +65,9 @@ import 'services_settings_screen.dart';
 import 'settings_utils.dart';
 import 'supporter_settings_tile.dart';
 import 'tracker_service_info.dart';
+import 'veilmode_settings_screen.dart';
 import '../../widgets/loading_indicator_box.dart';
+import '../../widgets/veilmode_badge.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -96,6 +99,7 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
   late final FocusMemoryTracker _focusTracker;
 
   // Focus tracking keys
+  static const _kVeilMode = 'veilmode';
   static const _kDonate = 'donate';
   static const _kSupporter = 'supporter';
   static const _kGeneral = 'general';
@@ -155,9 +159,11 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
     }
   }
 
-  /// Focus key of the first tile: Supporter in purchasable builds, the
-  /// Liberapay link in donation builds (never both), else General.
-  static String get _topTileKey => supporterBuildMode == SupporterMode.iap
+  /// Focus key of the first tile: VeilMode on Android, Supporter in
+  /// purchasable builds, Liberapay in donation builds, else General.
+  static String get _topTileKey => Platform.isAndroid
+      ? _kVeilMode
+      : supporterBuildMode == SupporterMode.iap
       ? _kSupporter
       : DonationService.isEnabled
       ? _kDonate
@@ -211,6 +217,7 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
               SliverList(
                 delegate: SliverChildListDelegate([
                   const SizedBox(height: 8),
+                  if (Platform.isAndroid) SettingsGroup(children: [_buildVeilModeTile()]),
                   SettingsGroup(
                     children: [
                       if (supporterBuildMode == SupporterMode.iap)
@@ -260,6 +267,35 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildVeilModeTile() {
+    return SettingsBuilder(
+      prefs: const [
+        settings.SettingsService.useExoPlayer,
+        settings.SettingsService.famvidFilterEnabled,
+        settings.SettingsService.famvidFilterRulesJson,
+        settings.SettingsService.famvidFilterProfile,
+      ],
+      builder: (context) {
+        final exoActive = _settingsService.read(settings.SettingsService.useExoPlayer);
+        final enabled = _settingsService.read(settings.SettingsService.famvidFilterEnabled);
+        final subtitle = !exoActive
+            ? 'Requires ExoPlayer — tap to configure'
+            : !enabled
+            ? 'Off — tap to enable audio & subtitle filtering'
+            : 'On · ${FamvidFilterSettingsScreen.readCurrentRules(_settingsService).summaryLine()}';
+
+        return FocusableListTile(
+          focusNode: _focusTracker.get(_kVeilMode),
+          leading: VeilModeLogoMark(size: 24, opacity: enabled && exoActive ? 0.95 : 0.45),
+          title: const Text('VeilMode'),
+          subtitle: Text(subtitle),
+          trailing: const AppIcon(Symbols.chevron_right_rounded, fill: 1),
+          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const VeilModeSettingsScreen())),
+        );
+      },
     );
   }
 

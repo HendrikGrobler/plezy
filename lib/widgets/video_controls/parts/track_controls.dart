@@ -201,6 +201,7 @@ extension _PlexVideoControlsTrackMethods on _PlexVideoControlsState {
       serverId: widget.metadata.serverId,
       metadata: widget.metadata,
       shaderService: widget.shaderService,
+      famvidFilter: widget.famvidFilter,
       onShaderChanged: widget.onShaderChanged,
       isAmbientLightingEnabled: widget.isAmbientLightingEnabled,
       onToggleAmbientLighting: widget.player.playerType != 'exoplayer' ? widget.onToggleAmbientLighting : null,

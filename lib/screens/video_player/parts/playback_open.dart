@@ -109,6 +109,55 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     return _updatePlaybackSessionSubtitleSelection(session, const PlaybackSubtitleSelection.off());
   }
 
+  void _startFamvidFilterForItem({
+    required Player currentPlayer,
+    required SettingsService settingsService,
+    required MediaItem metadata,
+    required MediaServerClient? mediaClient,
+    required Duration startPosition,
+  }) {
+    _famvidFilter?.dispose();
+    _famvidFilter = null;
+
+    if (!Platform.isAndroid || currentPlayer.playerType != 'exoplayer' || widget.isLive) return;
+    if (!settingsService.read(SettingsService.famvidFilterEnabled)) return;
+    if (mediaClient is! PlexClient) return;
+
+    final plexToken = mediaClient.config.token;
+    if (plexToken == null || plexToken.isEmpty) return;
+
+    final sidecarUrl = settingsService.read(SettingsService.famvidSidecarUrl);
+    final profileId = settingsService.read(SettingsService.famvidFilterProfile);
+    final rulesJson = settingsService.read(SettingsService.famvidFilterRulesJson);
+    final rules = FamvidFilterRules.decodeJson(rulesJson, fallbackPresetId: profileId);
+    final padMs = settingsService.read(SettingsService.famvidMutePadMs);
+    final centerChannelOnly = settingsService.read(SettingsService.famvidCenterChannelOnly);
+    final subtitleMaskMode = settingsService.read(SettingsService.famvidSubtitleMaskMode);
+    final controller = FamvidFilterController(
+      sidecarUrl: sidecarUrl,
+      plexToken: plexToken,
+      ratingKey: metadata.id,
+      profileId: profileId,
+      filterRules: rules.toSidecarJson(),
+      padBeforeMs: padMs,
+      padAfterMs: padMs,
+      centerChannelOnly: centerChannelOnly,
+      subtitleMaskMode: subtitleMaskMode,
+      player: currentPlayer,
+      onError: (message) {
+        if (mounted && !_shuttingDown) {
+          showErrorSnackBar(context, message);
+        }
+      },
+      onInfo: (message) {
+        appLogger.i('[FamVidTV] $message');
+      },
+    );
+    _famvidFilter = controller;
+    if (mounted) _setPlayerState(() {});
+    unawaited(controller.start(startPosition: startPosition));
+  }
+
   Future<PlaybackSubtitleSelection> _resolveSubtitleSelectionForOpen({
     required MediaItem metadata,
     required PlaybackInitializationResult result,
@@ -120,13 +169,33 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     await _waitForProfileSettingsIfNeeded();
     if (!mounted) return const PlaybackSubtitleSelection.off();
 
+    var effectivePreferredSubtitle = preferredSubtitleTrack;
+    final settingsService = SettingsService.instance;
+    if (effectivePreferredSubtitle == null &&
+        Platform.isAndroid &&
+        settingsService.read(SettingsService.useExoPlayer) &&
+        settingsService.read(SettingsService.famvidFilterEnabled) &&
+        settingsService.read(SettingsService.famvidPreferExternalSrt)) {
+      final externalSrt = findPreferredExternalSrtSidecar(
+        result.subtitleSidecars,
+        result.mediaInfo?.subtitleTracks,
+      );
+      if (externalSrt != null) {
+        final preferredTrack = externalSrt.sourceStreamId != null
+            ? PlaybackSubtitleResolver.preferredTrackForSource(result.mediaInfo, externalSrt.sourceStreamId!) ??
+                  externalSrt.track
+            : externalSrt.track;
+        effectivePreferredSubtitle = SubtitlePreference.track(preferredTrack);
+      }
+    }
+
     return PlaybackSubtitleResolver.resolve(
       metadata: metadata,
       mediaInfo: result.mediaInfo,
       sidecars: result.subtitleSidecars,
       profileSettings: context.read<AccountPreferencesController>().activePreferences,
       preferredAudioTrack: preferredAudioTrack,
-      preferredSubtitleTrack: preferredSubtitleTrack,
+      preferredSubtitleTrack: effectivePreferredSubtitle,
       preferredSecondarySubtitleTrack: preferredSecondarySubtitleTrack,
       preserveSourceIdentity: preserveSubtitleSourceIdentity,
       isTranscoding: result.isTranscoding,
@@ -1157,6 +1226,14 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     }
 
     if (beforeTrackSetup != null && !await beforeTrackSetup()) return false;
+
+    _startFamvidFilterForItem(
+      currentPlayer: currentPlayer,
+      settingsService: settingsService,
+      metadata: metadata,
+      mediaClient: mediaClient(),
+      startPosition: resumePosition() ?? Duration.zero,
+    );
 
     // Track manager: owns track selection and Plex immediate stream writes.
     // Jellyfin persists selected stream indexes through playback progress
